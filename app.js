@@ -1,5 +1,5 @@
 import * as config from "./config.js";
-import { connectSheets, previewStore, slotKey } from "./storage.js";
+import { sheetsStore, clearSession, previewStore, slotKey } from "./storage.js";
 
 const $ = (selector) => document.querySelector(selector);
 const board = $("#board");
@@ -8,7 +8,8 @@ const editor = $("#editor");
 const settings = $("#settings");
 const connectionProgress = $("#connection-progress");
 const nameInput = $("#meal-name");
-const presets = $("#presets");
+const saveIdea = $("#save-idea");
+const cacheKey = "family-table.last-sync";
 const preferencesKey = "family-table.connection.v1";
 const dateLabel = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "long" });
@@ -16,7 +17,8 @@ const shortWeekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
 
 let store = previewStore;
-let data = { plan: new Map(), ideas: new Map() };
+let data = { plan: new Map(), ideas: { Adults: new Map(), Kids: new Map() } };
+let group = "Adults";
 let start = new Date();
 let activeDate = "";
 let edit;
@@ -24,6 +26,7 @@ let busy = false;
 let refreshing = false;
 let writes = 0;
 let preferences = config;
+let expiryTimer;
 
 function dateKey(date) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -121,15 +124,23 @@ $("#today").addEventListener("click", () => jumpTo(new Date()));
 $("#previous").addEventListener("click", () => jumpTo(offsetDate(start, -7)));
 $("#next").addEventListener("click", () => jumpTo(offsetDate(start, 7)));
 
-function sortedIdeas() {
-  return [...data.ideas].sort(([, first], [, second]) => first.localeCompare(second));
+function sortedIdeas(audience) {
+  return [...data.ideas[audience]].sort(([, first], [, second]) => first.localeCompare(second));
+}
+
+for (const button of $("#groups").children) {
+  button.addEventListener("click", () => {
+    group = button.textContent;
+    for (const option of $("#groups").children) option.setAttribute("aria-pressed", String(option === button));
+    renderIdeas();
+  });
 }
 
 function renderIdeas() {
-  const items = sortedIdeas().map(([id, name]) => {
+  const items = sortedIdeas(group).map(([id, name]) => {
     const item = element("li");
     const button = element("button", "button subtle", name);
-    button.addEventListener("click", () => openEditor({ id, name }));
+    button.addEventListener("click", () => openEditor({ id, name, audience: group }));
     item.append(button);
     return item;
   });
@@ -148,25 +159,49 @@ function showView(planner) {
 
 $("#planner-tab").addEventListener("click", () => showView(true));
 $("#ideas-tab").addEventListener("click", () => showView(false));
-$("#new-idea").addEventListener("click", () => openEditor({}));
+$("#new-idea").addEventListener("click", () => openEditor({ audience: group }));
+
+function updateSuggestions() {
+  const suggestions = $("#suggestions");
+  suggestions.replaceChildren();
+  saveIdea.checked = false;
+  $("#save-question").hidden = true;
+  if (!edit.date) return;
+  const query = nameInput.value.trim().toLowerCase();
+  const meals = sortedIdeas(edit.audience).map(([, name]) => name);
+  if (meals.some(name => name.toLowerCase() === query)) return;
+  $("#save-question").hidden = !query;
+  $("#save-question span").textContent = `Save as a new ${edit.audience} meal idea?`;
+  for (const name of meals.filter(name => name.toLowerCase().includes(query))) {
+    const option = element("button", "button subtle", name);
+    option.type = "button";
+    option.addEventListener("click", () => {
+      nameInput.value = name;
+      updateSuggestions();
+      $("#edit-form [type=submit]").focus();
+    });
+    suggestions.append(option);
+  }
+}
+
+nameInput.addEventListener("input", updateSuggestions);
 
 function openEditor(target) {
   edit = target;
-  $("#editor-title").textContent = target.date ? `${target.meal} · ${target.audience}` : target.id ? "Edit meal idea" : "Add meal idea";
+  $("#editor-title").textContent = `${target.meal || (target.id ? "Edit idea" : "Add idea")} · ${target.audience}`;
   nameInput.value = target.name || "";
-  presets.replaceChildren(new Option("Choose a meal…", ""), ...sortedIdeas().map(([, name]) => new Option(name, name)));
-  $("#presets-field").hidden = !target.date || !data.ideas.size;
+  nameInput.placeholder = target.date ? "Search or type a meal" : "Meal name";
+  updateSuggestions();
   const adultMeal = target.date && data.plan.get(slotKey(target.date, target.meal, "Adults"));
   $("#copy-adults").hidden = target.audience !== "Kids" || !adultMeal;
-  $("#copy-adults").onclick = () => { nameInput.value = adultMeal; };
+  $("#copy-adults").onclick = () => {
+    nameInput.value = adultMeal;
+    updateSuggestions();
+  };
   $("#remove").hidden = !target.name;
   editor.querySelector(".error").textContent = "";
   editor.showModal();
 }
-
-presets.addEventListener("change", () => {
-  if (presets.value) nameInput.value = presets.value;
-});
 
 async function inDialog(dialog, action) {
   if (busy) return;
@@ -190,21 +225,28 @@ async function saveMeal(remove = false) {
     const name = remove ? "" : nameInput.value.trim();
     if (!remove && !name) throw new Error("Enter a meal name.");
     writes += 1;
+    if (!edit.date || (!remove && saveIdea.checked)) {
+      const ideas = data.ideas[edit.audience];
+      if (!remove && [...ideas].some(([id, idea]) => id !== edit.id && idea.toLowerCase() === name.toLowerCase())) {
+        throw new Error("That meal is already in your ideas.");
+      }
+      const id = edit.id || crypto.randomUUID();
+      await store.append("ideas", [id, name, remove ? "Delete" : "Save", edit.audience]);
+      if (remove) ideas.delete(id);
+      else ideas.set(id, name);
+      updateSuggestions();
+      renderIdeas();
+      cachePlan();
+    }
     if (edit.date) {
       await store.append("plan", [edit.date, edit.meal, edit.audience, name]);
       const key = slotKey(edit.date, edit.meal, edit.audience);
       if (remove) data.plan.delete(key);
       else data.plan.set(key, name);
-    } else {
-      if (!remove && sortedIdeas().some(([id, idea]) => id !== edit.id && idea.toLowerCase() === name.toLowerCase())) {
-        throw new Error("That meal is already in your ideas.");
-      }
-      const id = edit.id || crypto.randomUUID();
-      await store.append("ideas", [id, name, remove ? "Delete" : "Save"]);
-      if (remove) data.ideas.delete(id);
-      else data.ideas.set(id, name);
+      cachePlan();
     }
     editor.close();
+    status();
     render();
     if (edit.date) {
       const day = board.querySelector(`[data-date="${edit.date}"]`);
@@ -228,23 +270,41 @@ function render() {
   renderIdeas();
 }
 
+function cachePlan() {
+  if (store === previewStore) return;
+  const { Adults, Kids } = data.ideas;
+  localStorage.setItem(cacheKey, JSON.stringify({
+    sheetId: preferences.sheetId, plan: [...data.plan], Adults: [...Adults], Kids: [...Kids],
+  }));
+}
+
 function status(message) {
+  clearTimeout(expiryTimer);
   const previewStatus = preferences.clientId && preferences.sheetId
     ? "Preview · tap Google Sheets to reconnect" : "Preview · saved on this browser";
-  $("#status").textContent = message || (store === previewStore ? previewStatus : "Connected to Google Sheets");
+  const connected = store.connected?.();
+  if (connected) expiryTimer = setTimeout(() => status(), store.expiresIn() + 1);
+  const sheetStatus = connected ? "Connected to Google Sheets" : "Last synced plan · reconnect to update";
+  $("#status").textContent = message || (store === previewStore ? previewStatus : sheetStatus);
+  $("#refresh").textContent = connected ? "Refresh" : "Reconnect";
   $("#refresh").hidden = store === previewStore;
 }
 
-$("#refresh").addEventListener("click", async () => {
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && store !== previewStore && !store.connected()) status();
+});
+
+async function refresh(interactive) {
   if (busy || refreshing) return;
   refreshing = true;
   const current = store;
   const startWrites = writes;
   $("#refresh").disabled = true;
   try {
-    const latest = await current.load();
+    const latest = await current.load(interactive);
     if (current === store && startWrites === writes && !busy && !editor.open) {
       data = latest;
+      cachePlan();
       render();
       status();
     }
@@ -254,7 +314,8 @@ $("#refresh").addEventListener("click", async () => {
     refreshing = false;
     $("#refresh").disabled = false;
   }
-});
+}
+$("#refresh").addEventListener("click", () => refresh(true));
 
 function enteredSheetId(value) {
   const input = value.trim();
@@ -302,14 +363,15 @@ $("#settings-form").addEventListener("submit", (event) => {
     const details = connectionDetails($("#client-id").value, $("#sheet-id").value);
     connectionProgress.textContent = "Finish signing in in the Google window.";
     try {
-      const connected = await connectSheets(details.clientId, details.sheetId, () => {
+      const connected = sheetsStore(details);
+      const latest = await connected.connect(() => {
         connectionProgress.textContent = "Google sign-in finished. Opening your Sheet…";
       });
-      const latest = await connected.load();
       preferences = details;
       localStorage.setItem(preferencesKey, JSON.stringify(preferences));
       store = connected;
       data = latest;
+      cachePlan();
       settings.close();
       render();
       status();
@@ -322,6 +384,8 @@ $("#settings-form").addEventListener("submit", (event) => {
 $("#preview").addEventListener("click", () => {
   void inDialog(settings, async () => {
     data = await previewStore.load();
+    clearSession();
+    localStorage.removeItem(cacheKey);
     store = previewStore;
     settings.close();
     render();
@@ -339,7 +403,17 @@ for (const dialog of [editor, settings]) {
 try {
   const saved = localStorage.getItem(preferencesKey);
   if (saved) preferences = JSON.parse(saved);
-  data = await previewStore.load();
+  const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
+  if (cached && cached.sheetId === preferences.sheetId) {
+    store = sheetsStore(preferences);
+    data = {
+      plan: new Map(cached.plan),
+      ideas: { Adults: new Map(cached.Adults), Kids: new Map(cached.Kids) },
+    };
+    if (store.connected()) void refresh(false);
+  } else {
+    data = await previewStore.load();
+  }
   status();
 } catch (error) {
   status(error.message);

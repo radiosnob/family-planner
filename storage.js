@@ -9,17 +9,21 @@ export const slotKey = (date, meal, audience) => `${date}|${meal}|${audience}`;
 
 function snapshot(planRows = [], ideaRows = []) {
   const plan = new Map();
-  const ideas = new Map();
+  const ideas = { Adults: new Map(), Kids: new Map() };
   for (const [date, meal, audience, name] of planRows) {
     if (!date || !meal || !audience) continue;
     const key = slotKey(date, meal, audience);
     if (name) plan.set(key, name);
     else plan.delete(key);
   }
-  for (const [id, name, action] of ideaRows) {
+  for (const [id, name, action, audience] of ideaRows) {
     if (!id) continue;
-    if (action === "Delete") ideas.delete(id);
-    else if (name) ideas.set(id, name);
+    // Older entries were shared. Later edits override only the named list.
+    for (const [group, list] of Object.entries(ideas)) {
+      if (audience && audience !== group) continue;
+      if (action === "Delete") list.delete(id);
+      else if (name) list.set(id, name);
+    }
   }
   return { plan, ideas };
 }
@@ -40,7 +44,7 @@ export const previewStore = {
   },
 };
 
-function requestGoogleToken(clientId) {
+function requestGoogleToken(clientId, prompt) {
   if (!globalThis.google?.accounts?.oauth2) {
     throw new Error("Google sign-in didn’t load. Open this site directly in Chrome, then reload and try again.");
   }
@@ -58,7 +62,10 @@ function requestGoogleToken(clientId) {
         callback: (response) => {
           if (response.access_token) {
             clearTimeout(timer);
-            resolve(response.access_token);
+            resolve({
+              token: response.access_token,
+              expires: Date.now() + (Number(response.expires_in) || 3600) * 1000,
+            });
           } else if (response.error === "access_denied") {
             fail("Google Sheets access was not granted. Sign in with an account that can edit the Sheet and allow access.");
           } else {
@@ -75,7 +82,7 @@ function requestGoogleToken(clientId) {
           }
         },
       });
-      client.requestAccessToken({ prompt: "select_account" });
+      client.requestAccessToken({ prompt });
     } catch (error) {
       clearTimeout(timer);
       reject(error);
@@ -83,19 +90,36 @@ function requestGoogleToken(clientId) {
   });
 }
 
-export async function connectSheets(clientId, sheetId, onSignIn) {
-  const token = await requestGoogleToken(clientId);
-  onSignIn();
+const sessionKey = "family-table.session";
+export function clearSession() {
+  sessionStorage.removeItem(sessionKey);
+}
+
+export function sheetsStore({ clientId, sheetId }) {
+  const saved = JSON.parse(sessionStorage.getItem(sessionKey) || "null");
+  let session = saved?.clientId === clientId && saved.sheetId === sheetId ? saved : null;
+  const connected = () => Boolean(session && session.expires > Date.now() + 10000);
+  async function authorize(chooseAccount = false) {
+    if (!chooseAccount && connected()) return;
+    session = await requestGoogleToken(clientId, chooseAccount ? "select_account" : "");
+  }
+  function remember() {
+    sessionStorage.setItem(sessionKey, JSON.stringify({ clientId, sheetId, ...session }));
+  }
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}`;
   async function request(path, body) {
-    const options = { headers: { Authorization: `Bearer ${token}` } };
+    const options = { headers: { Authorization: `Bearer ${session.token}` } };
     if (body) {
       options.method = "POST";
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
     const response = await fetch(base + path, options);
-    if (response.status === 401) throw new Error("Google sign-in expired. Reconnect in Google Sheets.");
+    if (response.status === 401) {
+      session = null;
+      clearSession();
+      throw new Error("Google sign-in expired. Tap again to reconnect.");
+    }
     if (response.status === 404) throw new Error("Sheet not found. Check the URL and confirm it is shared with this Google account.");
     const result = await response.json();
     if (!response.ok) throw new Error(result.error?.message || "Google Sheets could not complete the request.");
@@ -112,7 +136,8 @@ export async function connectSheets(clientId, sheetId, onSignIn) {
         { addSheet: { properties: { title, sheetId, gridProperties: { frozenRowCount: 1 } } } },
         { updateCells: {
           start: { sheetId, rowIndex: 0, columnIndex: 0 },
-          rows: [{ values: headers[tab].map((stringValue) => ({ userEnteredValue: { stringValue } })) }],
+          rows: [{ values: (tab === "ideas" ? [...headers.ideas, "For"] : headers.plan)
+            .map((stringValue) => ({ userEnteredValue: { stringValue } })) }],
           fields: "userEnteredValue",
         } },
       ];
@@ -128,10 +153,19 @@ export async function connectSheets(clientId, sheetId, onSignIn) {
     }
   }
 
-  await addMissingTabs();
-  const ranges = Object.keys(tabs).map((tab) => `'${tabs[tab]}'!A:${tab === "plan" ? "D" : "C"}`);
+  const ranges = Object.values(tabs).map((title) => `'${title}'!A:D`);
   return {
-    async load() {
+    connected,
+    expiresIn: () => session ? session.expires - Date.now() - 10000 : 0,
+    async connect(onSignIn) {
+      await authorize(true);
+      onSignIn();
+      await addMissingTabs();
+      return this.load();
+    },
+    async load(interactive = true) {
+      if (interactive) await authorize();
+      else if (!connected()) throw new Error("Tap Reconnect to sync.");
       const query = new URLSearchParams(ranges.map((range) => ["ranges", range]));
       const { valueRanges } = await request(`/values:batchGet?${query}`);
       const rows = Object.keys(tabs).map((tab, index) => {
@@ -141,13 +175,16 @@ export async function connectSheets(clientId, sheetId, onSignIn) {
         }
         return values.slice(1);
       });
+      remember();
       return snapshot(...rows);
     },
     async append(tab, row) {
+      await authorize();
       const range = ranges[tab === "plan" ? 0 : 1];
       await request(`/values/${encodeURIComponent(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
         values: [row],
       });
+      remember();
     },
   };
 }

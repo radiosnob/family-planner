@@ -65,6 +65,12 @@ h2 { font: 600 1.5rem Georgia, serif; }
 .audience, .add-meal { display: block; color: var(--muted); font-size: .75rem; }
 .meal-value { display: block; font-size: .9rem; font-weight: 600; }
 .idea-list { padding: 0; list-style: none; max-width: 680px; }
+#groups { display: flex; gap: 6px; }
+#groups [aria-pressed=true] { background: var(--green); color: white; }
+#suggestions { max-height: 24dvh; overflow-y: auto; margin-bottom: 10px; }
+#suggestions button { width: 100%; text-align: left; overflow-wrap: anywhere; margin-bottom: 3px; }
+#save-question { display: flex; gap: 8px; align-items: center; min-height: 44px; margin-bottom: 8px; }
+#save-idea { width: 20px; height: 20px; accent-color: var(--green); }
 .idea-list li { margin-bottom: 8px; }
 .idea-list button { width: 100%; text-align: left; overflow-wrap: anywhere; }
 .empty { color: var(--muted); }

@@ -1,6 +1,6 @@
 # Family Table
 
-A phone-first, seven-day meal board for adults’ and kids’ lunches and dinners. Pick a saved meal, type a one-off plan, or copy the adults’ meal into the kids’ slot. Use **Meal ideas** to add, rename or remove presets. Plans keep their original names when you change a preset.
+A phone-first, seven-day meal board for adults’ and kids’ lunches and dinners. Search or type a meal in the same box, or copy the adults’ meal into the kids’ slot. For a new name, check the box to keep it as an idea or leave it unchecked for a one-off plan. **Meal ideas** has separate Adults and Kids lists. Existing shared ideas appear in both; you can rename or remove them independently. Plans keep their original names when you change a preset.
 
 ## Try it locally
 
@@ -22,6 +22,6 @@ Open [localhost:8000](http://localhost:8000). Preview mode saves on this browser
 
 Once connected on one device, you can also open **Google Sheets → Copy setup link** and send that link privately to your phone. Open it directly in Chrome or your regular browser and tap **Connect**. The link fills in the client ID and Sheet ID; Google still checks whether the account you choose has access.
 
-Use the **client ID** only; do not put a client secret or access token in the files. The hosted page may be public, but Google checks access to the private Sheet. The app asks for Google’s Sheets read/write permission and sends requests only to the Sheet you choose. Connections use short-lived Google tokens kept in memory; reconnect after reloading the page or when Google sign-in expires.
+Use the **client ID** only; do not put a client secret or access token in the files. The hosted page may be public, but Google checks access to the private Sheet. The app asks for Google’s Sheets read/write permission and sends requests only to the Sheet you choose. The browser tab reuses the short-lived Google token across reloads until it expires. The last synced meals stay in this browser so you can read them even after the tab closes. Tap **Reconnect** to fetch changes, or save an edit to reconnect. Use **Google Sheets → Connect** to explicitly choose an account. **Use preview** clears the cached plan and this tab’s token.
 
-The first connection creates **Meal Plan** and **Meal Ideas** tabs. The app appends changes so edits to different slots don’t overwrite one another. The latest entry for a slot wins, and clearing a slot or deleting a preset in the app leaves its history in the Sheet. Use **Refresh** to see edits from another phone.
+The first connection creates **Meal Plan** and **Meal Ideas** tabs. Column D in **Meal Ideas** identifies Adults or Kids; a blank value means both. The app appends changes so edits to different slots don’t overwrite one another. The latest entry for a slot wins, and clearing a slot or deleting a preset in the app leaves its history in the Sheet. Use **Refresh** to see edits from another phone.
