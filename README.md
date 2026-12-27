@@ -20,6 +20,8 @@ Open [localhost:8000](http://localhost:8000). Preview mode saves on this browser
 4. In **Google Auth Platform → Clients**, create a **Web application** OAuth client. Add the hosted origin to **Authorized JavaScript origins**. Add `http://localhost:8000` as well if you want to test the live Sheet on your Mac. Redirect URIs are not needed.
 5. On each phone, open the site, tap **Google Sheets**, paste the client ID and Sheet URL, then tap **Connect** and choose the Google account that has access. For a publicly hosted copy, enter the Sheet URL on each phone rather than putting it in the source files.
 
+Once connected on one device, you can also open **Google Sheets → Copy setup link** and send that link privately to your phone. Open it directly in Chrome or your regular browser and tap **Connect**. The link fills in the client ID and Sheet ID; Google still checks whether the account you choose has access.
+
 Use the **client ID** only; do not put a client secret or access token in the files. The hosted page may be public, but Google checks access to the private Sheet. The app asks for Google’s Sheets read/write permission and sends requests only to the Sheet you choose. Connections use short-lived Google tokens kept in memory; reconnect after reloading the page or when Google sign-in expires.
 
 The first connection creates **Meal Plan** and **Meal Ideas** tabs. The app appends changes so edits to different slots don’t overwrite one another. The latest entry for a slot wins, and clearing a slot or deleting a preset in the app leaves its history in the Sheet. Use **Refresh** to see edits from another phone.

@@ -40,23 +40,52 @@ export const previewStore = {
   },
 };
 
-export async function connectSheets(clientId, sheetId) {
+function requestGoogleToken(clientId) {
   if (!globalThis.google?.accounts?.oauth2) {
-    throw new Error("Google sign-in is unavailable. Check your connection and try again.");
+    throw new Error("Google sign-in didn’t load. Open this site directly in Chrome, then reload and try again.");
   }
-  const token = await new Promise((resolve, reject) => {
-    const client = google.accounts.oauth2.initTokenClient({
-      client_id: clientId,
-      scope: "https://www.googleapis.com/auth/spreadsheets",
-      callback: (response) => {
-        if (response.access_token) resolve(response.access_token);
-        else reject(new Error(response.error_description || "Google Sheets access was not granted."));
-      },
-      error_callback: () => reject(new Error("Google sign-in did not finish. Check that popups are allowed and try again.")),
-    });
-    client.requestAccessToken({ prompt: "" });
-  });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => fail("Google sign-in timed out. Close the Google window and try again."), 120_000);
+    function fail(message) {
+      clearTimeout(timer);
+      reject(new Error(message));
+    }
 
+    try {
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: "https://www.googleapis.com/auth/spreadsheets",
+        callback: (response) => {
+          if (response.access_token) {
+            clearTimeout(timer);
+            resolve(response.access_token);
+          } else if (response.error === "access_denied") {
+            fail("Google Sheets access was not granted. Sign in with an account that can edit the Sheet and allow access.");
+          } else {
+            fail(response.error_description || response.error || "Google Sheets access was not granted.");
+          }
+        },
+        error_callback: ({ type } = {}) => {
+          if (type === "popup_failed_to_open") {
+            fail("Google’s sign-in window was blocked. Open Family Table directly in Chrome and allow the pop-up for this site.");
+          } else if (type === "popup_closed") {
+            fail("Google sign-in closed before finishing. Tap Connect and complete sign-in in the Google window.");
+          } else {
+            fail("Google sign-in did not finish. Open Family Table directly in Chrome and try again.");
+          }
+        },
+      });
+      client.requestAccessToken({ prompt: "select_account" });
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+    }
+  });
+}
+
+export async function connectSheets(clientId, sheetId, onSignIn) {
+  const token = await requestGoogleToken(clientId);
+  onSignIn();
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}`;
   async function request(path, body) {
     const options = { headers: { Authorization: `Bearer ${token}` } };

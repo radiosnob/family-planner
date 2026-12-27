@@ -6,6 +6,7 @@ const board = $("#board");
 const picker = $("#date-picker");
 const editor = $("#editor");
 const settings = $("#settings");
+const connectionProgress = $("#connection-progress");
 const nameInput = $("#meal-name");
 const presets = $("#presets");
 const preferencesKey = "family-table.connection.v1";
@@ -228,7 +229,9 @@ function render() {
 }
 
 function status(message) {
-  $("#status").textContent = message || (store === previewStore ? "Preview · saved on this browser" : "Connected to Google Sheets");
+  const previewStatus = preferences.clientId && preferences.sheetId
+    ? "Preview · tap Google Sheets to reconnect" : "Preview · saved on this browser";
+  $("#status").textContent = message || (store === previewStore ? previewStatus : "Connected to Google Sheets");
   $("#refresh").hidden = store === previewStore;
 }
 
@@ -255,34 +258,64 @@ $("#refresh").addEventListener("click", async () => {
 
 function enteredSheetId(value) {
   const input = value.trim();
-  const url = input.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)(?:[/?#]|$)/);
+  const url = input.match(/^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]+)(?:[/?#]|$)/);
   return url?.[1] || (/^[\w-]+$/.test(input) ? input : "");
 }
 
-$("#connection").addEventListener("click", () => {
-  $("#client-id").value = preferences.clientId;
-  $("#sheet-id").value = preferences.sheetId;
+function connectionDetails(client, sheet) {
+  const clientId = client.trim();
+  const sheetId = enteredSheetId(sheet);
+  if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+    throw new Error("Enter the Google OAuth client ID ending in .apps.googleusercontent.com.");
+  }
+  if (!sheetId) {
+    throw new Error("Enter the Google Sheet URL or ID.");
+  }
+  return { clientId, sheetId };
+}
+
+function openSettings(details = preferences) {
+  $("#client-id").value = details.clientId;
+  $("#sheet-id").value = details.sheetId;
+  connectionProgress.textContent = "";
   settings.querySelector(".error").textContent = "";
   settings.showModal();
+}
+
+$("#connection").addEventListener("click", () => openSettings());
+
+$("#copy-setup").addEventListener("click", () => {
+  connectionProgress.textContent = "";
+  void inDialog(settings, async () => {
+    const details = connectionDetails($("#client-id").value, $("#sheet-id").value);
+    const url = new URL(location.pathname, location.origin);
+    url.hash = `setup?${new URLSearchParams(details)}`;
+    await navigator.clipboard.writeText(url.href);
+    connectionProgress.textContent = "Setup link copied. Send it privately and open it in Chrome on your phone.";
+  });
 });
 
 $("#settings-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const clientId = $("#client-id").value.trim();
-  const sheetId = enteredSheetId($("#sheet-id").value);
+  connectionProgress.textContent = "";
   void inDialog(settings, async () => {
-    if (!clientId.endsWith(".apps.googleusercontent.com") || !sheetId) {
-      throw new Error("Enter the Google OAuth client ID and a valid Sheet URL or ID.");
+    const details = connectionDetails($("#client-id").value, $("#sheet-id").value);
+    connectionProgress.textContent = "Finish signing in in the Google window.";
+    try {
+      const connected = await connectSheets(details.clientId, details.sheetId, () => {
+        connectionProgress.textContent = "Google sign-in finished. Opening your Sheet…";
+      });
+      const latest = await connected.load();
+      preferences = details;
+      localStorage.setItem(preferencesKey, JSON.stringify(preferences));
+      store = connected;
+      data = latest;
+      settings.close();
+      render();
+      status();
+    } finally {
+      connectionProgress.textContent = "";
     }
-    const connected = await connectSheets(clientId, sheetId);
-    const latest = await connected.load();
-    preferences = { clientId, sheetId };
-    localStorage.setItem(preferencesKey, JSON.stringify(preferences));
-    store = connected;
-    data = latest;
-    settings.close();
-    render();
-    status();
   });
 });
 
@@ -312,3 +345,15 @@ try {
   status(error.message);
 }
 render();
+
+if (location.hash.startsWith("#setup?")) {
+  const params = new URLSearchParams(location.hash.slice("#setup?".length));
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    openSettings(connectionDetails(params.get("clientId") || "", params.get("sheetId") || ""));
+    connectionProgress.textContent = "Setup details filled in. Tap Connect to choose your Google account.";
+  } catch {
+    openSettings();
+    settings.querySelector(".error").textContent = "That setup link is incomplete. Enter your client ID and Sheet URL.";
+  }
+}

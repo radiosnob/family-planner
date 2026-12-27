@@ -72,11 +72,13 @@
     </form>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
-    <form id="settings-form">
+    <form id="settings-form" novalidate>
       <div class="dialog-heading"><h2 id="settings-title">Google Sheets</h2><button type="button" class="button close" aria-label="Close">×</button></div>
-      <p class="dialog-copy">Connect a private Sheet to share your plan. Preview meals stay in this browser.</p>
-      <div class="field"><label for="client-id">Google OAuth client ID</label><input id="client-id" required autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com"></div>
-      <div class="field"><label for="sheet-id">Google Sheet URL or ID</label><input id="sheet-id" required autocomplete="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
+      <p class="dialog-copy">Connect your private Sheet. On a phone, open Family Table in Chrome or your regular browser before signing in.</p>
+      <div class="field"><label for="client-id">Google OAuth client ID</label><input id="client-id" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="…apps.googleusercontent.com"></div>
+      <div class="field"><label for="sheet-id">Google Sheet URL or ID</label><input id="sheet-id" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/…"></div>
+      <button type="button" id="copy-setup" class="button subtle">Copy setup link</button>
+      <p id="connection-progress" class="dialog-copy" role="status"></p>
       <p class="error" role="alert"></p>
       <div class="dialog-actions">
         <button type="button" id="preview" class="button subtle">Use preview</button>
